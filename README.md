@@ -64,11 +64,13 @@ Respuesta:
 banks/
 ├── data/          # Archivos CSV de entrada (banco1.csv, banco2.csv, etc.)
 ├── output/        # Archivo CSV de salida (merged.csv)
+├── logs/          # Archivos de log (merge-YYYY-MM-DD.log)
 ├── index.js       # Servidor Express con endpoints REST
 ├── merge.js       # Lógica de merge incremental tipo k-way merge
 ├── fileReader.js  # Lectura línea por línea de archivos CSV
 ├── fileWriter.js  # Escritura al archivo final
-└── progress.js    # Estado compartido y cálculo de progreso
+├── progress.js    # Estado compartido y cálculo de progreso
+└── logger.js      # Sistema de logging robusto
 ```
 
 ## Características
@@ -77,4 +79,71 @@ banks/
 - Progreso basado en tamaño de archivos
 - Servidor Express concurrente que permite consultar progreso mientras se ejecuta el merge
 - Los archivos CSV deben estar ordenados por TIMESTAMP (primer campo)
+- Sistema de logging robusto que no bloquea el proceso principal
+
+## Sistema de Logging
+
+La aplicación incluye un sistema de logging completo que registra todos los eventos importantes del proceso de merge.
+
+### Ubicación de los logs
+
+Los archivos de log se guardan en el directorio `logs/` con el formato:
+```
+logs/merge-YYYY-MM-DD.log
+```
+
+Ejemplo: `logs/merge-2025-01-15.log`
+
+### Formato de logs
+
+Cada línea de log sigue el formato:
+```
+[TIMESTAMP] [LEVEL] [CONTEXT] Message - Metadata
+```
+
+**Ejemplo:**
+```
+[2025-01-15 10:30:45] [INFO] [MERGE] Starting merge - Files: ["data/banco1.csv", "data/banco2.csv"], Output: "output/merged.csv"
+[2025-01-15 10:30:45] [INFO] [FILE_READ] Starting file read - File: "data/banco1.csv"
+[2025-01-15 10:30:46] [ERROR] [FILE_READ] Error reading line - File: "data/banco1.csv", Line: 5, Content: "2025-12-31T10:00:00Z,Banco1,Transfer,Transfer 1", Error: "ENOENT: no such file"
+[2025-01-15 10:35:20] [INFO] [API] Progress query - Percentage: 45%, Records: 1234
+[2025-01-15 10:40:00] [INFO] [MERGE] Merge completed - Records written: 5000, File: "output/merged.csv"
+```
+
+### Niveles de log
+
+- **INFO**: Eventos informativos normales (inicio/fin de procesos, consultas de progreso)
+- **ERROR**: Errores que ocurren durante la ejecución (errores de lectura/escritura, errores de endpoints)
+- **WARN**: Advertencias (líneas sin timestamp válido)
+
+### Contextos de log
+
+- **MERGE**: Eventos del proceso de merge general
+- **FILE_READ**: Eventos de lectura de archivos
+- **FILE_WRITE**: Eventos de escritura de archivos
+- **API**: Eventos de los endpoints REST
+- **SERVER**: Eventos del servidor Express
+
+### Eventos registrados
+
+El sistema registra automáticamente:
+
+1. **Inicio de proceso general**: Cuando comienza el merge con lista de archivos y salida
+2. **Inicio de lectura por archivo**: Cuando se abre cada archivo CSV para lectura
+3. **Finalización de lectura por archivo**: Cuando se completa la lectura de un archivo
+4. **Errores de lectura**: Con archivo, número de línea y contenido que falló
+5. **Errores de escritura**: Con archivo y línea que falló
+6. **Finalización de escritura**: Cuando se completa la escritura del archivo final
+7. **Finalización del proceso**: Con estadísticas de registros escritos
+8. **Consulta de progreso**: Cada vez que se consulta el endpoint `/progress`
+9. **Inicio de merge desde API**: Cuando se llama al endpoint `/merge`
+10. **Errores en endpoints**: Errores que ocurren en los endpoints REST
+11. **Inicio de servidor**: Cuando el servidor Express se inicia
+
+### Características de seguridad
+
+- **No bloqueante**: Si el sistema de logging falla, el proceso principal continúa funcionando normalmente
+- **Fallback automático**: Si no se puede escribir al archivo, los logs se muestran en consola
+- **Manejo de errores robusto**: Todos los métodos de logging están protegidos con try-catch interno
+- **Rotación diaria**: Los logs se organizan por fecha para facilitar el análisis
 

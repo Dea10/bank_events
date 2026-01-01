@@ -4,6 +4,7 @@ import fs from 'fs';
 import { mergeFiles } from './merge.js';
 import { getProgress } from './progress.js';
 import { setupSwagger } from './docs/swagger.js';
+import { info, error } from './logger.js';
 
 const app = express();
 const PORT = 3000;
@@ -88,50 +89,75 @@ app.use(express.json());
  */
 // Endpoint para iniciar el merge
 app.post('/merge', async (req, res) => {
-  const { files, output } = req.body;
-  
-  // Si no se especifican archivos, tomar todos los CSV de data/
-  let csvFiles;
-  if (!files || !Array.isArray(files) || files.length === 0) {
-    csvFiles = await getCsvFilesFromDataDir();
+  try {
+    const { files, output } = req.body;
     
-    if (csvFiles.length === 0) {
-      return res.status(400).json({ 
-        error: `No se encontraron archivos CSV en ${DATA_DIR}/. Coloca archivos CSV en el directorio data/ o especifica archivos en el campo "files".` 
-      });
+    // Si no se especifican archivos, tomar todos los CSV de data/
+    let csvFiles;
+    if (!files || !Array.isArray(files) || files.length === 0) {
+      csvFiles = await getCsvFilesFromDataDir();
+      
+      if (csvFiles.length === 0) {
+        const errorMsg = `No se encontraron archivos CSV en ${DATA_DIR}/. Coloca archivos CSV en el directorio data/ o especifica archivos en el campo "files".`;
+        error('API', 'Error in endpoint /merge', new Error(errorMsg), {
+          route: '/merge',
+          statusCode: 400
+        });
+        return res.status(400).json({ 
+          error: errorMsg
+        });
+      }
+    } else {
+      csvFiles = files;
     }
-  } else {
-    csvFiles = files;
-  }
-  
-  // Si no se especifica output, usar el valor por defecto
-  const outputFileName = output || DEFAULT_OUTPUT;
-  
-  // Agregar prefijo data/ a los archivos de entrada
-  const inputFiles = csvFiles.map(file => path.join(DATA_DIR, file));
-  
-  // Agregar prefijo output/ al archivo de salida
-  const outputFile = path.join(OUTPUT_DIR, outputFileName);
-  
-  console.log(`Iniciando merge con ${csvFiles.length} archivo(s):`);
-  csvFiles.forEach(file => console.log(`  - ${file}`));
-  console.log(`Archivo de salida: ${outputFile}\n`);
-  
-  // Iniciar el merge en background (no esperar a que termine)
-  mergeFiles(inputFiles, outputFile)
-    .then(() => {
-      console.log(`\n✓ Merge completado. Archivo de salida: ${outputFile}`);
-    })
-    .catch((error) => {
-      console.error('✗ Error durante el merge:', error);
+    
+    // Si no se especifica output, usar el valor por defecto
+    const outputFileName = output || DEFAULT_OUTPUT;
+    
+    // Agregar prefijo data/ a los archivos de entrada
+    const inputFiles = csvFiles.map(file => path.join(DATA_DIR, file));
+    
+    // Agregar prefijo output/ al archivo de salida
+    const outputFile = path.join(OUTPUT_DIR, outputFileName);
+    
+    // Log de inicio de merge desde API
+    info('API', 'Merge started via endpoint', {
+      Files: csvFiles,
+      Output: outputFile
     });
-  
-  res.json({ 
-    message: 'Merge iniciado',
-    filesCount: csvFiles.length,
-    inputFiles: inputFiles,
-    outputFile: outputFile
-  });
+    
+    console.log(`Iniciando merge con ${csvFiles.length} archivo(s):`);
+    csvFiles.forEach(file => console.log(`  - ${file}`));
+    console.log(`Archivo de salida: ${outputFile}\n`);
+    
+    // Iniciar el merge en background (no esperar a que termine)
+    mergeFiles(inputFiles, outputFile)
+      .then(() => {
+        console.log(`\n✓ Merge completado. Archivo de salida: ${outputFile}`);
+      })
+      .catch((err) => {
+        error('API', 'Error during merge execution', err, {
+          route: '/merge',
+          Files: csvFiles,
+          Output: outputFile
+        });
+        console.error('✗ Error durante el merge:', err);
+      });
+    
+    res.json({ 
+      message: 'Merge iniciado',
+      filesCount: csvFiles.length,
+      inputFiles: inputFiles,
+      outputFile: outputFile
+    });
+  } catch (err) {
+    error('API', 'Error in endpoint /merge', err, {
+      route: '/merge'
+    });
+    res.status(500).json({
+      error: 'Internal server error'
+    });
+  }
 });
 
 /**
@@ -159,8 +185,24 @@ app.post('/merge', async (req, res) => {
  */
 // Endpoint para consultar el progreso
 app.get('/progress', (req, res) => {
-  const progress = getProgress();
-  res.json(progress);
+  try {
+    const progress = getProgress();
+    
+    // Log de consulta de progreso
+    info('API', 'Progress query', {
+      Percentage: `${progress.percentage}%`,
+      Records: progress.recordsWritten
+    });
+    
+    res.json(progress);
+  } catch (err) {
+    error('API', 'Error in endpoint /progress', err, {
+      route: '/progress'
+    });
+    res.status(500).json({
+      error: 'Internal server error'
+    });
+  }
 });
 
 // Configurar Swagger
@@ -168,6 +210,9 @@ setupSwagger(app);
 
 // Iniciar servidor
 app.listen(PORT, () => {
+  // Log de inicio de servidor
+  info('SERVER', 'Server started on port', { Port: PORT });
+  
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
   console.log('Endpoints disponibles:');
   console.log(`  POST http://localhost:${PORT}/merge`);

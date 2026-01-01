@@ -1,5 +1,6 @@
 import fs from 'fs';
 import readline from 'readline';
+import { error } from './logger.js';
 
 /**
  * Crea un reader para leer un archivo CSV línea por línea
@@ -8,9 +9,24 @@ import readline from 'readline';
  */
 export function createFileReader(filePath) {
   const fileStream = fs.createReadStream(filePath);
+  
+  // Listener de errores del stream
+  fileStream.on('error', (err) => {
+    error('FILE_READ', 'Stream error', err, {
+      File: filePath
+    });
+  });
+  
   const rl = readline.createInterface({
     input: fileStream,
     crlfDelay: Infinity
+  });
+  
+  // Listener de errores de readline
+  rl.on('error', (err) => {
+    error('FILE_READ', 'Readline error', err, {
+      File: filePath
+    });
   });
   
   let headerSkipped = false;

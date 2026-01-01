@@ -1,6 +1,7 @@
 import { createFileReader } from './fileReader.js';
 import { createFileWriter } from './fileWriter.js';
-import { initializeProgress, updateProgress } from './progress.js';
+import { initializeProgress, updateProgress, getProgress } from './progress.js';
+import { info, error, warn } from './logger.js';
 
 /**
  * Extrae el TIMESTAMP de una línea CSV
@@ -32,6 +33,12 @@ function compareTimestamps(timestamp1, timestamp2) {
  * @param {string} outputFile - Ruta del archivo CSV de salida
  */
 export async function mergeFiles(inputFiles, outputFile) {
+  // Log de inicio de proceso general
+  info('MERGE', 'Starting merge', {
+    Files: inputFiles,
+    Output: outputFile
+  });
+  
   // Inicializar progreso calculando tamaño total
   await initializeProgress(inputFiles);
   
@@ -47,23 +54,45 @@ export async function mergeFiles(inputFiles, outputFile) {
   // Array para mantener la línea actual de cada archivo
   const currentLines = [];
   
+  // Contador de líneas procesadas por archivo
+  const linesProcessedByFile = new Map();
+  
   // Leer la primera línea de cada archivo
   for (const { reader, filePath } of readers) {
-    const line = await reader.readLine();
-    if (line !== null) {
-      const timestamp = extractTimestamp(line);
-      if (timestamp) {
-        currentLines.push({
-          reader,
-          filePath,
-          currentLine: line,
-          timestamp
-        });
+    try {
+      // Log de inicio de lectura por archivo
+      info('FILE_READ', 'Starting file read', { File: filePath });
+      linesProcessedByFile.set(filePath, 0);
+      
+      const line = await reader.readLine();
+      if (line !== null) {
+        const timestamp = extractTimestamp(line);
+        if (timestamp) {
+          currentLines.push({
+            reader,
+            filePath,
+            currentLine: line,
+            timestamp
+          });
+          linesProcessedByFile.set(filePath, 1);
+        } else {
+          // Log de línea sin timestamp válido
+          warn('MERGE', 'Line without valid timestamp', {
+            File: filePath,
+            Line: line
+          });
+        }
       }
+    } catch (err) {
+      // Log de error al leer línea inicial
+      error('FILE_READ', 'Error reading initial line', err, {
+        File: filePath
+      });
     }
   }
   
   // Loop principal: mientras haya líneas disponibles
+  let totalRecordsWritten = 0;
   while (currentLines.length > 0) {
     // Encontrar la línea con el TIMESTAMP más pequeño
     let minIndex = 0;
@@ -74,20 +103,53 @@ export async function mergeFiles(inputFiles, outputFile) {
     }
     
     // Obtener la línea con timestamp mínimo
-    const { reader, currentLine } = currentLines[minIndex];
+    const { reader, currentLine, filePath } = currentLines[minIndex];
     
-    // Escribir la línea al archivo final
-    writer.writeLine(currentLine);
-    
-    // Actualizar progreso (contar bytes de la línea escrita)
-    const bytesWritten = Buffer.byteLength(currentLine + '\n', 'utf8');
-    updateProgress(bytesWritten, 1);
+    try {
+      // Escribir la línea al archivo final
+      writer.writeLine(currentLine);
+      
+      // Actualizar progreso (contar bytes de la línea escrita)
+      const bytesWritten = Buffer.byteLength(currentLine + '\n', 'utf8');
+      updateProgress(bytesWritten, 1);
+      totalRecordsWritten++;
+      
+      // Incrementar contador de líneas procesadas para este archivo
+      const currentCount = linesProcessedByFile.get(filePath) || 0;
+      linesProcessedByFile.set(filePath, currentCount + 1);
+    } catch (err) {
+      // Log de error al escribir línea
+      error('FILE_WRITE', 'Error writing line', err, {
+        File: outputFile,
+        Line: currentLine
+      });
+    }
     
     // Leer la siguiente línea de ese reader
-    const nextLine = await reader.readLine();
+    let nextLine = null;
+    try {
+      nextLine = await reader.readLine();
+    } catch (err) {
+      // Log de error al leer línea
+      const lineNumber = linesProcessedByFile.get(filePath) || 0;
+      error('FILE_READ', 'Error reading line', err, {
+        File: filePath,
+        Line: lineNumber + 1,
+        Content: currentLine
+      });
+      // Si falla la lectura, cerrar este reader
+      reader.close();
+      currentLines.splice(minIndex, 1);
+      continue;
+    }
     
     if (nextLine === null) {
       // Este archivo terminó, cerrar reader y remover del array
+      const linesProcessed = linesProcessedByFile.get(filePath) || 0;
+      info('FILE_READ', 'File read completed', {
+        File: filePath,
+        'Lines processed': linesProcessed
+      });
       reader.close();
       currentLines.splice(minIndex, 1);
     } else {
@@ -98,6 +160,15 @@ export async function mergeFiles(inputFiles, outputFile) {
         currentLines[minIndex].timestamp = nextTimestamp;
       } else {
         // Si no se puede extraer timestamp, cerrar este reader
+        warn('MERGE', 'Line without valid timestamp', {
+          File: filePath,
+          Line: nextLine
+        });
+        const linesProcessed = linesProcessedByFile.get(filePath) || 0;
+        info('FILE_READ', 'File read completed', {
+          File: filePath,
+          'Lines processed': linesProcessed
+        });
         reader.close();
         currentLines.splice(minIndex, 1);
       }
@@ -105,6 +176,24 @@ export async function mergeFiles(inputFiles, outputFile) {
   }
   
   // Cerrar el writer
-  await writer.close();
+  try {
+    await writer.close();
+    info('FILE_WRITE', 'File write completed', {
+      File: outputFile,
+      'Total lines': totalRecordsWritten
+    });
+  } catch (err) {
+    error('FILE_WRITE', 'Error closing writer', err, {
+      File: outputFile
+    });
+  }
+  
+  // Log de finalización del proceso general
+  const progress = getProgress();
+  info('MERGE', 'Merge completed', {
+    'Records written': totalRecordsWritten,
+    File: outputFile,
+    'Final percentage': `${progress.percentage}%`
+  });
 }
 
