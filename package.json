@@ -1,0 +1,14 @@
+{
+  "name": "banks-csv-merge",
+  "version": "1.0.0",
+  "description": "Aplicación para merge incremental de archivos CSV de bancos",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
+
