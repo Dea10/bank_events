@@ -1,8 +1,5 @@
-import express from 'express';
 import mergeRoutes from './merge.routes.js';
 import progressRoutes from './progress.routes.js';
-
-const router = express.Router();
 
 /**
  * Configura y monta todas las rutas de la aplicación
