@@ -73,7 +73,13 @@ banks/
 │   │   ├── merge.controller.js   # Controlador para operaciones de merge
 │   │   └── progress.controller.js # Controlador para operaciones de progreso
 │   ├── services/
-│   │   └── fileService.js        # Servicio para operaciones con archivos
+│   │   ├── fileService.js        # Servicio para operaciones con archivos
+│   │   ├── merge.js             # Lógica de merge incremental tipo k-way merge
+│   │   └── progress.js          # Estado compartido y cálculo de progreso
+│   ├── utils/
+│   │   ├── fileReader.js        # Lectura línea por línea de archivos CSV
+│   │   ├── fileWriter.js        # Escritura al archivo final
+│   │   └── logger.js            # Sistema de logging robusto
 │   ├── middleware/
 │   │   └── errorHandler.js       # Middleware de manejo de errores centralizado
 │   └── app.js                    # Configuración de Express (middleware, rutas)
@@ -82,12 +88,7 @@ banks/
 ├── logs/                         # Archivos de log (merge-YYYY-MM-DD.log)
 ├── docs/
 │   └── swagger.js                # Configuración Swagger
-├── index.js                      # Punto de entrada (solo inicia servidor)
-├── merge.js                      # Lógica de merge incremental tipo k-way merge
-├── fileReader.js                 # Lectura línea por línea de archivos CSV
-├── fileWriter.js                 # Escritura al archivo final
-├── progress.js                   # Estado compartido y cálculo de progreso
-└── logger.js                     # Sistema de logging robusto
+└── index.js                      # Punto de entrada (solo inicia servidor)
 ```
 
 ## Características
