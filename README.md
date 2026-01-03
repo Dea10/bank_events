@@ -62,15 +62,32 @@ Respuesta:
 
 ```
 banks/
-├── data/          # Archivos CSV de entrada (banco1.csv, banco2.csv, etc.)
-├── output/        # Archivo CSV de salida (merged.csv)
-├── logs/          # Archivos de log (merge-YYYY-MM-DD.log)
-├── index.js       # Servidor Express con endpoints REST
-├── merge.js       # Lógica de merge incremental tipo k-way merge
-├── fileReader.js  # Lectura línea por línea de archivos CSV
-├── fileWriter.js  # Escritura al archivo final
-├── progress.js    # Estado compartido y cálculo de progreso
-└── logger.js      # Sistema de logging robusto
+├── src/
+│   ├── config/
+│   │   └── constants.js          # Configuración centralizada (PORT, directorios)
+│   ├── routes/
+│   │   ├── index.js              # Router principal que monta todas las rutas
+│   │   ├── merge.routes.js       # Rutas relacionadas con merge
+│   │   └── progress.routes.js    # Rutas relacionadas con progreso
+│   ├── controllers/
+│   │   ├── merge.controller.js   # Controlador para operaciones de merge
+│   │   └── progress.controller.js # Controlador para operaciones de progreso
+│   ├── services/
+│   │   └── fileService.js        # Servicio para operaciones con archivos
+│   ├── middleware/
+│   │   └── errorHandler.js       # Middleware de manejo de errores centralizado
+│   └── app.js                    # Configuración de Express (middleware, rutas)
+├── data/                         # Archivos CSV de entrada (banco1.csv, banco2.csv, etc.)
+├── output/                       # Archivo CSV de salida (merged.csv)
+├── logs/                         # Archivos de log (merge-YYYY-MM-DD.log)
+├── docs/
+│   └── swagger.js                # Configuración Swagger
+├── index.js                      # Punto de entrada (solo inicia servidor)
+├── merge.js                      # Lógica de merge incremental tipo k-way merge
+├── fileReader.js                 # Lectura línea por línea de archivos CSV
+├── fileWriter.js                 # Escritura al archivo final
+├── progress.js                   # Estado compartido y cálculo de progreso
+└── logger.js                     # Sistema de logging robusto
 ```
 
 ## Características
@@ -80,6 +97,11 @@ banks/
 - Servidor Express concurrente que permite consultar progreso mientras se ejecuta el merge
 - Los archivos CSV deben estar ordenados por TIMESTAMP (primer campo)
 - Sistema de logging robusto que no bloquea el proceso principal
+- Arquitectura modular siguiendo buenas prácticas de Express.js:
+  - Separación de responsabilidades (rutas, controladores, servicios)
+  - Middleware centralizado para manejo de errores
+  - Configuración centralizada
+  - Estructura escalable y mantenible
 
 ## Sistema de Logging
 
