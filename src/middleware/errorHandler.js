@@ -1,4 +1,4 @@
-import { error } from '../../logger.js';
+import { error } from '../utils/logger.js';
 
 /**
  * Middleware centralizado para manejo de errores

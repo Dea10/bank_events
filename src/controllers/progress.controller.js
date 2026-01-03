@@ -1,5 +1,5 @@
-import { getProgress } from '../../progress.js';
-import { info, error } from '../../logger.js';
+import { getProgress } from '../services/progress.js';
+import { info, error } from '../utils/logger.js';
 
 /**
  * Controlador para operaciones de progreso

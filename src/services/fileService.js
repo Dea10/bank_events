@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { config } from '../config/constants.js';
-import { error } from '../../logger.js';
+import { error } from '../utils/logger.js';
 
 /**
  * Servicio para operaciones con archivos

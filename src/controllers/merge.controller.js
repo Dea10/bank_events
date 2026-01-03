@@ -1,8 +1,8 @@
 import path from 'path';
-import { mergeFiles } from '../../merge.js';
+import { mergeFiles } from '../services/merge.js';
 import { config } from '../config/constants.js';
 import { FileService } from '../services/fileService.js';
-import { info, error } from '../../logger.js';
+import { info, error } from '../utils/logger.js';
 
 /**
  * Controlador para operaciones de merge

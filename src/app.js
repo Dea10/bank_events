@@ -2,7 +2,6 @@ import express from 'express';
 import { setupSwagger } from '../docs/swagger.js';
 import { setupRoutes } from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
-import { info } from '../logger.js';
 
 /**
  * Crea y configura la aplicación Express

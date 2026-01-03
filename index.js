@@ -1,6 +1,6 @@
 import { createApp } from './src/app.js';
 import { config } from './src/config/constants.js';
-import { info } from './logger.js';
+import { info } from './src/utils/logger.js';
 
 // Crear aplicación Express
 const app = createApp();

@@ -1,7 +1,7 @@
-import { createFileReader } from './fileReader.js';
-import { createFileWriter } from './fileWriter.js';
+import { createFileReader } from '../utils/fileReader.js';
+import { createFileWriter } from '../utils/fileWriter.js';
 import { initializeProgress, updateProgress, getProgress } from './progress.js';
-import { info, error, warn } from './logger.js';
+import { info, error, warn } from '../utils/logger.js';
 
 /**
  * Extrae el TIMESTAMP de una línea CSV
