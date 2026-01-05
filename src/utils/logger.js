@@ -93,10 +93,21 @@ function log(level, context, message, metadata = {}) {
     const metadataStr = formatMetadata(metadata);
     const logLine = `[${timestamp}] [${level}] [${context}] ${message}${metadataStr}\n`;
     
-    // Intentar escribir al archivo
+    // Intentar escribir al archivo de forma asíncrona para no bloquear
     if (ensureLogsDirectory()) {
       const logFilePath = getLogFilePath();
-      fs.appendFileSync(logFilePath, logLine, 'utf8');
+      // Usar appendFile asíncrono para no bloquear el thread principal
+      fs.promises.appendFile(logFilePath, logLine, 'utf8').catch(() => {
+        // Si falla la escritura asíncrona, intentar fallback síncrono solo para errores críticos
+        if (level === 'ERROR') {
+          try {
+            fs.appendFileSync(logFilePath, logLine, 'utf8');
+          } catch (syncErr) {
+            // Si incluso esto falla, usar console
+            console.error('[LOGGER] Failed to write log:', syncErr.message);
+          }
+        }
+      });
     } else {
       // Fallback a console si no se puede escribir al archivo
       console.log(logLine.trim());

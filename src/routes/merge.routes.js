@@ -11,6 +11,22 @@ const router = express.Router();
  *     description: |
  *       Fusiona múltiples archivos CSV ordenados por TIMESTAMP en un solo archivo.
  *       Si no se especifican archivos, toma automáticamente todos los CSV del directorio data/.
+ *       Los checkpoints están habilitados por defecto y se guardan cada 1000 registros.
+ *     tags:
+ *       - Merge
+ *     parameters:
+ *       - in: query
+ *         name: resume
+ *         schema:
+ *           type: boolean
+ *           default: false
+ *         description: Si es true, reanuda el merge desde el último checkpoint guardado
+ *       - in: query
+ *         name: checkpoints
+ *         schema:
+ *           type: boolean
+ *           default: true
+ *         description: Si es false, deshabilita el guardado de checkpoints (habilitados por defecto)
  *     requestBody:
  *       required: false
  *       content:

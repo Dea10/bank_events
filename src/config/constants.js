@@ -8,8 +8,12 @@ export const config = {
   // Directorios de archivos
   DATA_DIR: 'data',
   OUTPUT_DIR: 'output',
+  CHECKPOINT_DIR: 'checkpoints',
   
   // Configuración por defecto
-  DEFAULT_OUTPUT: 'merged.csv'
+  DEFAULT_OUTPUT: 'merged.csv',
+  
+  // Configuración de checkpoints
+  CHECKPOINT_INTERVAL: 1000 // Número de registros entre checkpoints
 };
 

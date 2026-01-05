@@ -3,6 +3,9 @@ let totalBytes = 0;
 let writtenBytes = 0;
 let recordsWritten = 0;
 
+// Estado para tracking de bytes por archivo (solo usado cuando checkpoints están habilitados)
+const bytesReadByFile = new Map();
+
 /**
  * Inicializa el progreso calculando el tamaño total de todos los archivos
  * @param {string[]} filePaths - Array de rutas de archivos CSV
@@ -59,5 +62,54 @@ export function resetProgress() {
   totalBytes = 0;
   writtenBytes = 0;
   recordsWritten = 0;
+  bytesReadByFile.clear();
+}
+
+/**
+ * Establece los bytes leídos para un archivo específico
+ * @param {string} filePath - Ruta del archivo
+ * @param {number} bytes - Número de bytes leídos
+ */
+export function setBytesReadForFile(filePath, bytes) {
+  bytesReadByFile.set(filePath, bytes);
+}
+
+/**
+ * Obtiene los bytes leídos para un archivo específico
+ * @param {string} filePath - Ruta del archivo
+ * @returns {number} Número de bytes leídos, o 0 si no hay registro
+ */
+export function getBytesReadForFile(filePath) {
+  return bytesReadByFile.get(filePath) || 0;
+}
+
+/**
+ * Obtiene un Map con todos los bytes leídos por archivo
+ * @returns {Map<string, number>} Map de filePath -> bytesRead
+ */
+export function getAllBytesRead() {
+  return new Map(bytesReadByFile);
+}
+
+/**
+ * Restaura el estado del progreso desde un checkpoint
+ * @param {object} checkpointData - Datos del checkpoint
+ * @param {number} checkpointData.bytesWritten - Bytes escritos en el archivo de salida
+ * @param {number} checkpointData.recordsWritten - Número de registros escritos
+ * @param {Array<{filePath: string, bytesRead: number}>} checkpointData.inputFiles - Estado de archivos de entrada
+ */
+export function restoreFromCheckpoint(checkpointData) {
+  writtenBytes = checkpointData.bytesWritten || 0;
+  recordsWritten = checkpointData.recordsWritten || 0;
+  
+  // Restaurar bytes leídos por archivo
+  bytesReadByFile.clear();
+  if (checkpointData.inputFiles && Array.isArray(checkpointData.inputFiles)) {
+    for (const fileInfo of checkpointData.inputFiles) {
+      if (fileInfo.filePath && typeof fileInfo.bytesRead === 'number') {
+        bytesReadByFile.set(fileInfo.filePath, fileInfo.bytesRead);
+      }
+    }
+  }
 }
 

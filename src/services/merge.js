@@ -1,7 +1,21 @@
 import { createFileReader } from '../utils/fileReader.js';
 import { createFileWriter } from '../utils/fileWriter.js';
-import { initializeProgress, updateProgress, getProgress } from './progress.js';
+import { 
+  initializeProgress, 
+  updateProgress, 
+  getProgress,
+  setBytesReadForFile,
+  getBytesReadForFile,
+  restoreFromCheckpoint
+} from './progress.js';
 import { info, error, warn } from '../utils/logger.js';
+import { 
+  saveCheckpoint, 
+  loadLatestCheckpoint, 
+  deleteAllCheckpointsForOutput 
+} from './checkpoint.js';
+import { validatePartialOutput, deleteOutputFile } from '../utils/outputValidator.js';
+import { config } from '../config/constants.js';
 
 /**
  * Extrae el TIMESTAMP de una línea CSV
@@ -31,25 +45,114 @@ function compareTimestamps(timestamp1, timestamp2) {
  * Realiza el merge incremental de múltiples archivos CSV ordenados por TIMESTAMP
  * @param {string[]} inputFiles - Array de rutas de archivos CSV de entrada
  * @param {string} outputFile - Ruta del archivo CSV de salida
+ * @param {object} [options] - Opciones opcionales
+ * @param {boolean} [options.resume] - Si true, intenta reanudar desde un checkpoint (default: false)
+ * @param {boolean} [options.enableCheckpoints] - Si true, habilita guardado periódico de checkpoints (default: true)
  */
-export async function mergeFiles(inputFiles, outputFile) {
+export async function mergeFiles(inputFiles, outputFile, options = {}) {
+  const { resume = false, enableCheckpoints = true } = options;
+  
+  // Si resume está habilitado, enableCheckpoints también debe estar habilitado
+  const shouldUseCheckpoints = enableCheckpoints || resume;
+  // Manejar resume si está habilitado
+  let checkpointData = null;
+  let checkpointPath = null;
+  let validationResult = null; // Guardar resultado de validación para usar después
+  
+  if (resume) {
+    info('RESUME', 'Attempting to resume from checkpoint', {
+      OutputFile: outputFile
+    });
+    
+    checkpointData = await loadLatestCheckpoint(outputFile);
+    
+    if (!checkpointData) {
+      warn('RESUME', 'No checkpoint found, starting fresh merge', {
+        OutputFile: outputFile
+      });
+    } else {
+      // Validar archivo de salida parcial
+      validationResult = await validatePartialOutput(outputFile, checkpointData);
+      
+      if (validationResult.valid) {
+        // Verificar si hay posibles duplicados
+        if (validationResult.hasPotentialDuplicates) {
+          warn('RESUME', 'Potential duplicate records detected', {
+            OutputFile: outputFile,
+            ExpectedRecords: validationResult.expectedRecords,
+            ActualRecords: validationResult.actualRecords,
+            PotentialDuplicateCount: validationResult.potentialDuplicateCount,
+            EstimatedDuplicateRange: validationResult.estimatedDuplicateRange,
+            Message: `Output file has ${validationResult.potentialDuplicateCount} more records than checkpoint. These records may be duplicated during resume.`
+          });
+        }
+        
+        info('RESUME', 'Output file validated, resuming from checkpoint', {
+          OutputFile: outputFile,
+          RecordsWritten: checkpointData.recordsWritten,
+          BytesWritten: checkpointData.bytesWritten,
+          HasPotentialDuplicates: validationResult.hasPotentialDuplicates || false
+        });
+      } else {
+        warn('RESUME', 'Output file validation failed, starting fresh', {
+          OutputFile: outputFile,
+          Reason: validationResult.reason,
+          LineCount: validationResult.lineCount
+        });
+        
+        // Eliminar archivo corrupto
+        await deleteOutputFile(outputFile);
+        checkpointData = null; // No usar checkpoint si el archivo es inválido
+        validationResult = null;
+      }
+    }
+  }
+  
   // Log de inicio de proceso general
   info('MERGE', 'Starting merge', {
     Files: inputFiles,
-    Output: outputFile
+    Output: outputFile,
+    Resume: resume,
+    CheckpointsEnabled: shouldUseCheckpoints
   });
   
   // Inicializar progreso calculando tamaño total
   await initializeProgress(inputFiles);
   
+  // Si estamos resumiendo desde un checkpoint válido, restaurar el progreso DESPUÉS de inicializar
+  // Esto asegura que el porcentaje refleje correctamente el progreso acumulado
+  if (resume && checkpointData && validationResult && validationResult.valid) {
+    restoreFromCheckpoint(checkpointData);
+  }
+  
   // Crear readers para todos los archivos
-  const readers = inputFiles.map(filePath => ({
-    reader: createFileReader(filePath),
-    filePath
-  }));
+  // Si estamos resumiendo, usar las posiciones de byte guardadas
+  const readers = inputFiles.map(filePath => {
+    const bytesRead = checkpointData 
+      ? checkpointData.inputFiles.find(f => f.filePath === filePath)?.bytesRead || 0
+      : 0;
+    
+    const readerOptions = shouldUseCheckpoints 
+      ? { trackBytes: true, startByte: bytesRead > 0 ? bytesRead : undefined }
+      : {};
+    
+    return {
+      reader: createFileReader(filePath, readerOptions),
+      filePath,
+      bytesRead: bytesRead
+    };
+  });
   
   // Crear writer para el archivo de salida
-  const writer = createFileWriter(outputFile);
+  // Si estamos resumiendo y el checkpoint es válido, usar modo append
+  const writerOptions = shouldUseCheckpoints
+    ? { 
+        append: resume && checkpointData !== null, 
+        trackBytes: true 
+      }
+    : {};
+  
+  const writer = createFileWriter(outputFile, writerOptions);
   
   // Array para mantener la línea actual de cada archivo
   const currentLines = [];
@@ -92,7 +195,9 @@ export async function mergeFiles(inputFiles, outputFile) {
   }
   
   // Loop principal: mientras haya líneas disponibles
-  let totalRecordsWritten = 0;
+  let totalRecordsWritten = checkpointData?.recordsWritten || 0;
+  let recordsSinceLastCheckpoint = 0;
+  
   while (currentLines.length > 0) {
     // Encontrar la línea con el TIMESTAMP más pequeño
     let minIndex = 0;
@@ -113,6 +218,32 @@ export async function mergeFiles(inputFiles, outputFile) {
       const bytesWritten = Buffer.byteLength(currentLine + '\n', 'utf8');
       updateProgress(bytesWritten, 1);
       totalRecordsWritten++;
+      recordsSinceLastCheckpoint++;
+      
+      // Si checkpoints están habilitados, actualizar bytes leídos para este archivo
+      if (shouldUseCheckpoints && reader.getBytesRead) {
+        const bytesRead = reader.getBytesRead();
+        setBytesReadForFile(filePath, bytesRead);
+      }
+      
+      // Guardar checkpoint periódicamente si está habilitado
+      if (shouldUseCheckpoints && recordsSinceLastCheckpoint >= config.CHECKPOINT_INTERVAL) {
+        const bytesWrittenTotal = writer.getBytesWritten ? writer.getBytesWritten() : 0;
+        const inputFilesState = inputFiles.map(fPath => ({
+          filePath: fPath,
+          bytesRead: shouldUseCheckpoints ? getBytesReadForFile(fPath) : 0,
+          completed: !readers.find(r => r.filePath === fPath)
+        }));
+        
+        checkpointPath = await saveCheckpoint({
+          outputFile,
+          inputFiles: inputFilesState,
+          bytesWritten: bytesWrittenTotal,
+          recordsWritten: totalRecordsWritten
+        });
+        
+        recordsSinceLastCheckpoint = 0;
+      }
       
       // Incrementar contador de líneas procesadas para este archivo
       const currentCount = linesProcessedByFile.get(filePath) || 0;
@@ -123,6 +254,31 @@ export async function mergeFiles(inputFiles, outputFile) {
         File: outputFile,
         Line: currentLine
       });
+      
+      // Si checkpoints están habilitados, guardar checkpoint de emergencia
+      if (shouldUseCheckpoints) {
+        const bytesWrittenTotal = writer.getBytesWritten ? writer.getBytesWritten() : 0;
+        const inputFilesState = inputFiles.map(fPath => ({
+          filePath: fPath,
+          bytesRead: getBytesReadForFile(fPath),
+          completed: false
+        }));
+        
+        await saveCheckpoint({
+          outputFile,
+          inputFiles: inputFilesState,
+          bytesWritten: bytesWrittenTotal,
+          recordsWritten: totalRecordsWritten
+        });
+        
+        error('CHECKPOINT', 'Emergency checkpoint saved after write error', err, {
+          OutputFile: outputFile,
+          RecordsWritten: totalRecordsWritten,
+          File: filePath
+        });
+      }
+      
+      throw err; // Re-lanzar error para que el caller lo maneje
     }
     
     // Leer la siguiente línea de ese reader
@@ -137,6 +293,31 @@ export async function mergeFiles(inputFiles, outputFile) {
         Line: lineNumber + 1,
         Content: currentLine
       });
+      
+      // Si checkpoints están habilitados, guardar checkpoint de emergencia
+      if (shouldUseCheckpoints) {
+        const bytesWrittenTotal = writer.getBytesWritten ? writer.getBytesWritten() : 0;
+        const inputFilesState = inputFiles.map(fPath => ({
+          filePath: fPath,
+          bytesRead: getBytesReadForFile(fPath),
+          completed: fPath === filePath // Este archivo falló
+        }));
+        
+        await saveCheckpoint({
+          outputFile,
+          inputFiles: inputFilesState,
+          bytesWritten: bytesWrittenTotal,
+          recordsWritten: totalRecordsWritten
+        });
+        
+        error('CHECKPOINT', 'Emergency checkpoint saved after read error', err, {
+          OutputFile: outputFile,
+          RecordsWritten: totalRecordsWritten,
+          File: filePath,
+          BytesRead: getBytesReadForFile(filePath)
+        });
+      }
+      
       // Si falla la lectura, cerrar este reader
       reader.close();
       currentLines.splice(minIndex, 1);
@@ -186,6 +367,41 @@ export async function mergeFiles(inputFiles, outputFile) {
     error('FILE_WRITE', 'Error closing writer', err, {
       File: outputFile
     });
+    
+    // Si checkpoints están habilitados, guardar checkpoint de emergencia
+    if (shouldUseCheckpoints) {
+      const bytesWrittenTotal = writer.getBytesWritten ? writer.getBytesWritten() : 0;
+      const inputFilesState = inputFiles.map(fPath => ({
+        filePath: fPath,
+        bytesRead: getBytesReadForFile(fPath),
+        completed: false
+      }));
+      
+      await saveCheckpoint({
+        outputFile,
+        inputFiles: inputFilesState,
+        bytesWritten: bytesWrittenTotal,
+        recordsWritten: totalRecordsWritten
+      });
+      
+      error('CHECKPOINT', 'Emergency checkpoint saved after close error', err, {
+        OutputFile: outputFile,
+        RecordsWritten: totalRecordsWritten
+      });
+    }
+    
+    throw err;
+  }
+  
+  // Si checkpoints están habilitados y el merge fue exitoso, eliminar checkpoints
+  if (shouldUseCheckpoints) {
+    const deletedCount = await deleteAllCheckpointsForOutput(outputFile);
+    if (deletedCount > 0) {
+      info('CHECKPOINT', 'Checkpoints cleaned up after successful merge', {
+        OutputFile: outputFile,
+        DeletedCount: deletedCount
+      });
+    }
   }
   
   // Log de finalización del proceso general
@@ -193,7 +409,30 @@ export async function mergeFiles(inputFiles, outputFile) {
   info('MERGE', 'Merge completed', {
     'Records written': totalRecordsWritten,
     File: outputFile,
-    'Final percentage': `${progress.percentage}%`
+    'Final percentage': `${progress.percentage}%`,
+    Resumed: resume && checkpointData !== null
   });
+  
+  if (resume && checkpointData) {
+    const recordsAdded = totalRecordsWritten - checkpointData.recordsWritten;
+    
+    info('RESUME', 'Merge completed after resume', {
+      OutputFile: outputFile,
+      InitialRecords: checkpointData.recordsWritten,
+      FinalRecords: totalRecordsWritten,
+      RecordsAdded: recordsAdded
+    });
+    
+    // Si detectamos posibles duplicados durante el resume, loguear advertencia final
+    if (validationResult?.hasPotentialDuplicates) {
+      warn('RESUME', 'Resume completed with potential duplicates', {
+        OutputFile: outputFile,
+        PotentialDuplicateCount: validationResult.potentialDuplicateCount,
+        EstimatedDuplicateRange: validationResult.estimatedDuplicateRange,
+        FinalRecordCount: totalRecordsWritten,
+        Message: 'Please verify output file for duplicate records in the specified range.'
+      });
+    }
+  }
 }
 

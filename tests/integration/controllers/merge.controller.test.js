@@ -17,11 +17,17 @@ vi.mock('../../../src/services/merge.js', () => ({
 
 vi.mock('../../../src/utils/logger.js', () => ({
   info: vi.fn(),
-  error: vi.fn()
+  error: vi.fn(),
+  warn: vi.fn()
+}));
+
+vi.mock('../../../src/services/checkpoint.js', () => ({
+  loadLatestCheckpoint: vi.fn()
 }));
 
 import { FileService } from '../../../src/services/fileService.js';
 import { mergeFiles } from '../../../src/services/merge.js';
+import { loadLatestCheckpoint } from '../../../src/services/checkpoint.js';
 
 describe('MergeController', () => {
   let app;
@@ -51,7 +57,8 @@ describe('MergeController', () => {
 
       expect(mergeFiles).toHaveBeenCalledWith(
         ['data/banco1.csv', 'data/banco2.csv'],
-        'output/result.csv'
+        'output/result.csv',
+        { resume: false, enableCheckpoints: false }
       );
     });
 
@@ -128,6 +135,87 @@ describe('MergeController', () => {
         .expect(500);
 
       expect(response.body.error).toBe('Internal server error');
+    });
+
+    it('should enable resume mode when resume query parameter is true', async () => {
+      FileService.getCsvFilesFromDataDir.mockResolvedValue(['banco1.csv']);
+      loadLatestCheckpoint.mockResolvedValue({
+        timestamp: '2025-01-01T10:00:00Z',
+        recordsWritten: 100,
+        bytesWritten: 5000
+      });
+
+      const response = await request(app)
+        .post('/merge?resume=true')
+        .send({})
+        .expect(200);
+
+      expect(response.body.resume).toBe(true);
+      expect(response.body.checkpointsEnabled).toBe(true);
+      expect(response.body.checkpoint).toBeDefined();
+      expect(response.body.checkpoint.recordsWritten).toBe(100);
+
+      expect(mergeFiles).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(String),
+        { resume: true, enableCheckpoints: true }
+      );
+    });
+
+    it('should handle resume when no checkpoint exists', async () => {
+      FileService.getCsvFilesFromDataDir.mockResolvedValue(['banco1.csv']);
+      loadLatestCheckpoint.mockResolvedValue(null);
+
+      const response = await request(app)
+        .post('/merge?resume=true')
+        .send({})
+        .expect(200);
+
+      expect(response.body.resume).toBe(true);
+      expect(response.body.checkpoint).toBeNull();
+      expect(response.body.message).toContain('no checkpoint found');
+
+      expect(mergeFiles).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(String),
+        { resume: true, enableCheckpoints: true }
+      );
+    });
+
+    it('should enable checkpoints when checkpoints query parameter is true', async () => {
+      FileService.getCsvFilesFromDataDir.mockResolvedValue(['banco1.csv']);
+
+      const response = await request(app)
+        .post('/merge?checkpoints=true')
+        .send({})
+        .expect(200);
+
+      expect(response.body.checkpointsEnabled).toBe(true);
+      expect(response.body.resume).toBeUndefined();
+
+      expect(mergeFiles).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(String),
+        { resume: false, enableCheckpoints: true }
+      );
+    });
+
+    it('should not enable resume or checkpoints when query parameters are not provided', async () => {
+      FileService.getCsvFilesFromDataDir.mockResolvedValue(['banco1.csv']);
+
+      const response = await request(app)
+        .post('/merge')
+        .send({})
+        .expect(200);
+
+      expect(response.body.resume).toBeUndefined();
+      expect(response.body.checkpointsEnabled).toBeUndefined();
+
+      expect(mergeFiles).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(String),
+        { resume: false, enableCheckpoints: false }
+      );
     });
   });
 });

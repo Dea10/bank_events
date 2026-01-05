@@ -75,10 +75,12 @@ banks/
 │   ├── services/
 │   │   ├── fileService.js        # Servicio para operaciones con archivos
 │   │   ├── merge.js             # Lógica de merge incremental tipo k-way merge
-│   │   └── progress.js          # Estado compartido y cálculo de progreso
+│   │   ├── progress.js          # Estado compartido y cálculo de progreso
+│   │   └── checkpoint.js        # Gestión de checkpoints (guardar/cargar/eliminar)
 │   ├── utils/
 │   │   ├── fileReader.js        # Lectura línea por línea de archivos CSV
 │   │   ├── fileWriter.js        # Escritura al archivo final
+│   │   ├── outputValidator.js   # Validación de archivos de salida parciales
 │   │   └── logger.js            # Sistema de logging robusto
 │   ├── middleware/
 │   │   └── errorHandler.js       # Middleware de manejo de errores centralizado
@@ -86,6 +88,7 @@ banks/
 ├── data/                         # Archivos CSV de entrada (banco1.csv, banco2.csv, etc.)
 ├── output/                       # Archivo CSV de salida (merged.csv)
 ├── logs/                         # Archivos de log (merge-YYYY-MM-DD.log)
+├── checkpoints/                  # Archivos de checkpoint (checkpoint-{timestamp}.json)
 ├── docs/
 │   └── swagger.js                # Configuración Swagger
 └── index.js                      # Punto de entrada (solo inicia servidor)
@@ -146,6 +149,8 @@ Cada línea de log sigue el formato:
 - **FILE_WRITE**: Eventos de escritura de archivos
 - **API**: Eventos de los endpoints REST
 - **SERVER**: Eventos del servidor Express
+- **CHECKPOINT**: Eventos de guardado/carga/eliminación de checkpoints
+- **RESUME**: Eventos de reanudación del proceso
 
 ### Eventos registrados
 
@@ -169,6 +174,202 @@ El sistema registra automáticamente:
 - **Fallback automático**: Si no se puede escribir al archivo, los logs se muestran en consola
 - **Manejo de errores robusto**: Todos los métodos de logging están protegidos con try-catch interno
 - **Rotación diaria**: Los logs se organizan por fecha para facilitar el análisis
+
+## Sistema de Checkpoints y Resume
+
+La aplicación incluye un sistema robusto de checkpoints que permite reanudar el proceso de merge desde el punto donde falló, evitando tener que procesar todo desde el inicio.
+
+### ¿Qué es un Checkpoint?
+
+Un checkpoint es un punto de guardado que almacena el estado del proceso de merge en un momento específico, incluyendo:
+- **Posición de bytes leídos** para cada archivo de entrada
+- **Posición de bytes escritos** en el archivo de salida
+- **Número de registros escritos**
+- **Timestamp** del checkpoint
+
+### ¿Cómo Funciona el Tracking Basado en Bytes?
+
+El sistema utiliza tracking basado en bytes para determinar exactamente dónde se quedó el proceso:
+
+1. **Archivos de entrada**: Se rastrea cuántos bytes se han leído de cada archivo CSV
+2. **Archivo de salida**: Se rastrea cuántos bytes se han escrito al archivo final
+3. **Resume**: Al reanudar, los archivos se abren desde las posiciones de byte guardadas
+
+**Ventajas del tracking por bytes:**
+- Precisión: Permite reanudar exactamente donde se quedó, incluso si el formato CSV cambia ligeramente
+- Eficiencia: No necesita procesar líneas ya escritas
+- Confiabilidad: Funciona incluso si el proceso falla a mitad de escribir una línea
+
+### Habilitar Checkpoints
+
+Los checkpoints están **habilitados por defecto** en todos los merges. Esto significa que el sistema guardará automáticamente el progreso cada 1000 registros sin necesidad de especificar ningún parámetro.
+
+#### 1. Uso por Defecto (Checkpoints Habilitados)
+
+Simplemente llama al endpoint sin parámetros adicionales:
+
+```bash
+curl -X POST "http://localhost:3000/merge" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "files": ["banco1.csv", "banco2.csv"],
+    "output": "resultado.csv"
+  }'
+```
+
+Los checkpoints se guardan automáticamente cada 1000 registros.
+
+#### 2. Deshabilitar Checkpoints
+
+Si necesitas deshabilitar los checkpoints (por ejemplo, para mejorar el rendimiento en merges pequeños):
+
+```bash
+curl -X POST "http://localhost:3000/merge?checkpoints=false" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "files": ["banco1.csv", "banco2.csv"],
+    "output": "resultado.csv"
+  }'
+```
+
+#### 3. Resume desde Checkpoint
+
+Reanuda el merge desde el último checkpoint guardado:
+
+```bash
+curl -X POST "http://localhost:3000/merge?resume=true" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "files": ["banco1.csv", "banco2.csv"],
+    "output": "resultado.csv"
+  }'
+```
+
+Cuando `resume=true`, los checkpoints se habilitan automáticamente (incluso si se especifica `checkpoints=false`).
+
+### Ubicación de Checkpoints
+
+Los checkpoints se guardan en el directorio `checkpoints/` con el formato:
+```
+checkpoints/{outputFileName}-{YYYY-MM-DD}.checkpoint.json
+```
+
+Ejemplo: `checkpoints/merged-2025-01-15.checkpoint.json`
+
+**Nota importante**: Se guarda un único archivo de checkpoint por día. Cada vez que se guarda un nuevo checkpoint, se sobrescribe el archivo del día actual. Esto evita la acumulación excesiva de archivos de checkpoint.
+
+### Formato del Checkpoint
+
+```json
+{
+  "timestamp": "2025-01-15T10:30:45.123Z",
+  "outputFile": "output/merged.csv",
+  "inputFiles": [
+    {
+      "filePath": "data/banco1.csv",
+      "bytesRead": 12345,
+      "completed": false
+    },
+    {
+      "filePath": "data/banco2.csv",
+      "bytesRead": 67890,
+      "completed": true
+    }
+  ],
+  "bytesWritten": 50000,
+  "recordsWritten": 1000
+}
+```
+
+### Escenarios de Uso
+
+#### Escenario 1: Fallo y Resume Automático
+
+1. El merge falla a mitad de proceso
+2. Se guarda automáticamente un checkpoint de emergencia
+3. El error se registra en los logs con el punto de fallo
+4. Al llamar `/merge?resume=true`, el sistema:
+   - Carga el último checkpoint
+   - Valida el archivo de salida parcial
+   - Reanuda desde las posiciones guardadas
+   - Continúa escribiendo en modo append
+
+**Ejemplo de log:**
+```
+[2025-01-15 10:30:45] [ERROR] [FILE_READ] Error reading line - File: "data/banco1.csv", Line: 500, BytesRead: 12345
+[2025-01-15 10:30:45] [ERROR] [CHECKPOINT] Emergency checkpoint saved after read error - OutputFile: "output/merged.csv", RecordsWritten: 1000, BytesRead: 12345
+[2025-01-15 10:35:00] [INFO] [RESUME] Attempting to resume from checkpoint - OutputFile: "output/merged.csv"
+[2025-01-15 10:35:00] [INFO] [RESUME] Output file validated, resuming from checkpoint - RecordsWritten: 1000, BytesWritten: 50000
+[2025-01-15 10:35:00] [INFO] [RESUME] Merge completed after resume - InitialRecords: 1000, FinalRecords: 5000, RecordsAdded: 4000
+```
+
+**Nota**: Los checkpoints se guardan automáticamente cada 1000 registros durante el merge normal, y también se guardan automáticamente cuando ocurre un error (checkpoint de emergencia).
+
+#### Escenario 2: Resume Manual
+
+Si el sistema no puede reanudar automáticamente (por ejemplo, archivo corrupto), puedes hacerlo manualmente:
+
+1. El merge falla y se guarda checkpoint
+2. El sistema detecta que el archivo de salida está corrupto o inválido
+3. Se elimina el archivo corrupto
+4. Al llamar `/merge?resume=true`, el sistema:
+   - Carga el checkpoint
+   - Detecta que el archivo no existe o es inválido
+   - Inicia desde el principio pero usando las posiciones de byte guardadas para los archivos de entrada
+
+### Validación del Archivo de Salida
+
+Cuando se reanuda desde un checkpoint, el sistema valida el archivo de salida parcial:
+
+1. **Verifica existencia**: El archivo debe existir
+2. **Verifica legibilidad**: El archivo debe ser legible
+3. **Valida formato CSV**: Verifica que tenga formato CSV válido
+4. **Compara conteo de líneas**: Compara el número de líneas con el checkpoint (con tolerancia del 1%)
+
+Si la validación falla:
+- El archivo se elimina automáticamente
+- El merge se reinicia desde el principio
+- Se registra en los logs la razón del fallo
+
+### Limpieza de Checkpoints
+
+Los checkpoints se eliminan automáticamente cuando:
+- El merge se completa exitosamente
+- Se inicia un nuevo merge sin resume
+
+Los checkpoints antiguos pueden eliminarse manualmente del directorio `checkpoints/`.
+
+### Logging de Checkpoints y Resume
+
+El sistema registra todos los eventos relacionados con checkpoints:
+
+- **CHECKPOINT**: Eventos de guardado/carga/eliminación de checkpoints
+- **RESUME**: Eventos de reanudación del proceso
+
+**Ejemplos de logs:**
+```
+[2025-01-15 10:30:45] [INFO] [CHECKPOINT] Checkpoint saved - Path: "checkpoints/merged-2025-01-15.checkpoint.json", Records: 1000, BytesWritten: 50000
+[2025-01-15 10:35:00] [INFO] [CHECKPOINT] Checkpoint loaded - Path: "checkpoints/merged-2025-01-15.checkpoint.json", Records: 1000, BytesWritten: 50000
+[2025-01-15 10:35:00] [INFO] [RESUME] Output file validated, resuming from checkpoint - RecordsWritten: 1000, BytesWritten: 50000
+[2025-01-15 10:40:00] [INFO] [CHECKPOINT] Checkpoints cleaned up after successful merge
+```
+
+### Configuración
+
+La configuración de checkpoints se encuentra en `src/config/constants.js`:
+
+```javascript
+{
+  CHECKPOINT_DIR: 'checkpoints',      // Directorio donde se guardan los checkpoints
+  CHECKPOINT_INTERVAL: 1000           // Número de registros entre checkpoints
+}
+```
+
+### Comportamiento por Defecto
+
+Los checkpoints están habilitados por defecto para todos los merges, proporcionando protección automática contra fallos. Si necesitas deshabilitarlos por razones de rendimiento o espacio, puedes usar el parámetro `?checkpoints=false`.
+
+**Nota**: El sistema mantiene compatibilidad completa con la API anterior. Todos los endpoints funcionan igual que antes, pero ahora con protección automática de checkpoints.
 
 ## Testing
 
@@ -227,9 +428,11 @@ Los tests cubren:
 - ✅ Funciones helper (extracción y comparación de timestamps)
 - ✅ Servicio de progreso (inicialización, actualización, cálculo)
 - ✅ Servicio de archivos (lectura de directorio)
+- ✅ Servicio de checkpoints (guardar, cargar, eliminar checkpoints)
 - ✅ Sistema de logging (escritura, formato, manejo de errores)
-- ✅ Lectura de archivos (línea por línea, manejo de headers)
-- ✅ Escritura de archivos (escritura, cierre de streams)
-- ✅ Merge completo (ordenamiento, selección de mínimo, manejo de errores)
-- ✅ Controladores (endpoints REST)
+- ✅ Lectura de archivos (línea por línea, manejo de headers, byte tracking, resume)
+- ✅ Escritura de archivos (escritura, cierre de streams, append mode, byte tracking)
+- ✅ Validación de archivos de salida (validación de CSV parcial)
+- ✅ Merge completo (ordenamiento, selección de mínimo, manejo de errores, checkpoints, resume)
+- ✅ Controladores (endpoints REST, resume functionality)
 - ✅ Rutas (montaje y middleware)
