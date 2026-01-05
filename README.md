@@ -170,3 +170,66 @@ El sistema registra automáticamente:
 - **Manejo de errores robusto**: Todos los métodos de logging están protegidos con try-catch interno
 - **Rotación diaria**: Los logs se organizan por fecha para facilitar el análisis
 
+## Testing
+
+La aplicación incluye una suite completa de tests unitarios e integración usando Vitest.
+
+### Ejecutar Tests
+
+```bash
+# Ejecutar todos los tests
+npm test
+
+# Modo watch (re-ejecuta tests al cambiar archivos)
+npm run test:watch
+
+# UI interactiva de tests
+npm run test:ui
+
+# Generar reporte de cobertura
+npm run test:coverage
+```
+
+### Estructura de Tests
+
+```
+tests/
+├── unit/
+│   ├── helpers/
+│   │   └── csvHelpers.test.js      # Tests de funciones helper (extractTimestamp, compareTimestamps)
+│   ├── services/
+│   │   ├── merge.test.js           # Tests del servicio de merge
+│   │   ├── progress.test.js        # Tests del servicio de progreso
+│   │   └── fileService.test.js     # Tests del servicio de archivos
+│   └── utils/
+│       ├── fileReader.test.js      # Tests del reader de archivos
+│       ├── fileWriter.test.js      # Tests del writer de archivos
+│       └── logger.test.js         # Tests del sistema de logging
+└── integration/
+    ├── controllers/
+    │   ├── merge.controller.test.js    # Tests del controlador de merge
+    │   └── progress.controller.test.js  # Tests del controlador de progreso
+    └── routes/
+        ├── merge.routes.test.js         # Tests de rutas de merge
+        └── progress.routes.test.js      # Tests de rutas de progreso
+```
+
+### Estrategia de Testing
+
+- **Enfoque**: Black-box testing (verificar comportamiento, no implementación)
+- **Cobertura**: Tests unitarios para todas las funciones críticas
+- **Mocks**: Uso de `memfs` para filesystem y `vi.mock()` para dependencias
+- **Herramientas**: Vitest para tests unitarios, Supertest para tests de integración
+
+### Cobertura de Tests
+
+Los tests cubren:
+- ✅ Funciones helper (extracción y comparación de timestamps)
+- ✅ Servicio de progreso (inicialización, actualización, cálculo)
+- ✅ Servicio de archivos (lectura de directorio)
+- ✅ Sistema de logging (escritura, formato, manejo de errores)
+- ✅ Lectura de archivos (línea por línea, manejo de headers)
+- ✅ Escritura de archivos (escritura, cierre de streams)
+- ✅ Merge completo (ordenamiento, selección de mínimo, manejo de errores)
+- ✅ Controladores (endpoints REST)
+- ✅ Rutas (montaje y middleware)
